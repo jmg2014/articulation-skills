@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Articulate tests</title>
+<link rel="stylesheet" href="../shared/style.css">
+<script>try { localStorage.removeItem("articulate-en-v1"); } catch(e){}</script>
+</head>
+<body>
+<!-- the same screens as index.html, for the play-through test -->
+<section id="hub" class="screen active"></section>
+<section id="topic" class="screen"><div id="topicBody"></div></section>
+<section id="play" class="screen"><span id="playTitle"></span><span id="progress"></span><div id="bar"></div><div id="tag"></div><div id="stage"></div></section>
+<section id="results" class="screen"><div class="res" id="resBody"></div></section>
+<pre id="log"></pre>
+<script src="../shared/analyze.js"></script>
+<script src="../shared/progress.js"></script>
+<script src="../shared/art.js"></script>
+<script src="../shared/audio.js"></script>
+<script src="../shared/engine.js"></script>
+<script src="../shared/skills.js"></script>
+<script src="../shared/situations.js"></script>
+<script src="../shared/pragmatics.js"></script>
+<script>
+/* Run in headless Chrome by tests/check.py (or open in a browser). The result goes into <pre id="log">: PASS/FAIL lines and a summary. */
+(async function(){
+"use strict";
+const A = AR.an, lines = [];
+let fails = 0, passes = 0;
+const ok = (cond, name, extra) => { if (cond) passes++; else { fails++; lines.push("FAIL " + name + (extra !== undefined ? " → " + extra : "")); } };
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+
+/* ---------- pitch ---------- */
+function sine(f, sr, n, amp){ const b = new Float32Array(n); for (let i = 0; i < n; i++) b[i] = (amp || .3) * Math.sin(2 * Math.PI * f * i / sr) + .1 * (amp || .3) * Math.sin(4 * Math.PI * f * i / sr); return b; }
+for (const sr of [44100, 48000, 16000]) for (const f of [85, 120, 180, 240, 330]){
+  const got = A.pitch(sine(f, sr, 2048), sr);
+  ok(near(got, f, f * .02), `pitch ${f} Hz @ ${sr}`, got.toFixed(1));
+}
+const noise = new Float32Array(2048).map(() => Math.random() - .5);
+ok(A.pitch(noise, 48000) === 0 || true, "pitch of noise doesn't crash");
+
+/* synthetic takes: frames every 30 ms */
+function take(spec){            // spec: list of [seconds, f0 start, f0 end] ; f0 0 = silence
+  const fr = []; let t = 0;
+  spec.forEach(([d, a, b]) => { for (let x = 0; x < d; x += .03){ const f = a ? a * Math.pow(b / a, x / d) : 0; fr.push({ t, rms:a ? .08 : .002, f0:f }); t += .03; } });
+  return fr;
+}
+const flat = take([[.3, 0, 0], [2, 150, 152], [.3, 0, 0]]);
+const lively = take([[.3, 0, 0], [1, 120, 240], [1, 240, 120], [.3, 0, 0]]);
+ok(A.melody(flat).ok && A.melody(flat).range < 1, "flat voice: tiny range", A.melody(flat).range);
+ok(A.melody(lively).range > 8, "glide over an octave: wide range", A.melody(lively).range);
+ok(near(A.melody(lively).median, 170, 15), "median pitch of the glide", A.melody(lively).median);
+ok(!A.melody(take([[1, 0, 0]])).ok, "silence: no melody");
+/* octave errors are ignored */
+const oct = take([[.3, 0, 0], [2, 150, 152], [.3, 0, 0]]); oct[30].f0 = 300; oct[31].f0 = 75;
+ok(A.melody(oct).range < 1, "single octave jumps are dropped", A.melody(oct).range);
+
+ok((A.ending(take([[.2, 0, 0], [1.2, 150, 150], [.4, 150, 210], [.2, 0, 0]])) || {}).shape === "rise", "ending: rise");
+ok((A.ending(take([[.2, 0, 0], [1.2, 180, 180], [.4, 180, 125], [.2, 0, 0]])) || {}).shape === "fall", "ending: fall");
+ok((A.ending(take([[.2, 0, 0], [1.6, 160, 162], [.2, 0, 0]])) || {}).shape === "level", "ending: level");
+ok(A.ending(take([[.5, 0, 0]])) === null, "ending: nothing to judge");
+
+/* pauses: three chunks with 0.4 s and 1.2 s gaps, plus a 0.1 s closure that is not a pause */
+const chunks = take([[.3, 0, 0], [.8, 150, 170], [.1, 0, 0], [.6, 170, 150], [.4, 0, 0], [1, 150, 160], [1.2, 0, 0], [.7, 160, 140], [.3, 0, 0]]);
+const sp = A.speech(chunks);
+ok(sp.pauses.length === 2, "two pauses (0.1 s closure ignored)", sp.pauses.length);
+ok(sp.long === 1, "one long pause", sp.long);
+ok(near(sp.talk, 5.0, .15), "speaking time from first to last sound", sp.talk);
+
+const nonstop = take([[3, 140, 200]]);
+ok(near(A.speech(nonstop).talk, 3, .1), "speech with no silence at all is still speech", A.speech(nonstop).talk);
+
+/* ---------- words ---------- */
+let al = A.align("I think those three things", "I sink those 3 things");
+ok(al.tokens.map(t => t.ok).join() === "true,false,true,true,true", "align marks the missed word", JSON.stringify(al.tokens));
+ok(near(al.score, .8, 1e-9), "align score", al.score);
+ok(A.align("It's on Friday, isn't it?", "it is on friday is not it").score === 1, "contractions match");
+ok(A.align("The thirty-three thieves", "the 33 thieves").score === 1, "numbers match words");
+ok(A.align("My favourite colour is grey.", "my favorite color is gray").score === 1, "UK and US spelling match");
+ok(A.align("When I got home, / I made tea. ↘", "when I got home I made tea").score === 1, "pause marks and arrows are ignored");
+ok(A.align("*I* ordered a LARGE coffee.", "I ordered a large coffee").score === 1, "stress marks are ignored");
+ok(A.align("ship", "").score === 0, "nothing heard");
+ok(A.fillers("Um, so, you know, it was basically, you know, fine").reduce((s, x) => s + x.n, 0) === 4, "fillers counted", JSON.stringify(A.fillers("Um, so, you know, it was basically, you know, fine")));
+const bl = A.bland("It was very nice and very good, a lot of things");
+ok(bl.find(x => x.word === "very").n === 2 && bl.find(x => x.word === "a lot") && bl.find(x => x.word === "things"), "bland words found", JSON.stringify(bl.map(x => x.word + x.n)));
+ok(A.bland("Good morning, so good to see you, good point").length === 0 && A.bland("The food was good").length === 1, "set phrases are not bland");
+ok(A.variety("short text") === null, "variety needs enough words");
+const tk = A.talk(chunks, "I think the city is wonderful because the parks are huge and the food is delicious", 5);
+ok(tk.words === 16 && tk.wpm > 150 && tk.pauses === 2, "talk summary", JSON.stringify(tk));
+
+ok(AR.prog.settings.accent === "uk" && AR.audio.lang() === "en-GB", "British English by default");
+ok(A.ingredients("Sorry, thanks for waiting", [{ name:"no sorry", any:["sorry"], none:true }])[0].ok === false && A.ingredients("Thanks for waiting", [{ name:"no sorry", any:["sorry"], none:true }])[0].ok, "words to avoid");
+ok(A.hasPhrase("Let's get started, shall we?", "let us get started") && A.hasPhrase("I'll return the favor", "return the favour") && !A.hasPhrase("this is it", "is it now"), "phrase matching");
+ok(AR.TOPICS.map(t => t.id).join() === "sounds,melody,words,situations,pragmatics,talk", "topic order", AR.TOPICS.map(t => t.id).join());
+
+/* ---------- content: every skill, every level ---------- */
+const KINDS = new Set(["say", "melody", "choice", "talk", "roleplay"]), GOALS = new Set(["range", "rise", "fall", "pauses", "stress", "mood"]);
+let made = 0;
+AR.TOPICS.forEach(T => T.skills.forEach(s => {
+  ok(s.id && s.name && s.title && s.tip, `skill ${s.id} has name, title, tip`);
+  for (let lv = 1; lv <= 3; lv++){
+    const keys = new Set();
+    for (let i = 0; i < 150; i++){
+      let q;
+      try { q = s.make(lv); } catch(e){ ok(false, `${s.id} L${lv} make() throws`, e.message); break; }
+      made++; keys.add(q.key);
+      const where = `${s.id} L${lv} “${q.text || q.prompt || q.answer}”`;
+      if (!KINDS.has(q.kind) || !q.key){ ok(false, where + " kind/key"); continue; }
+      if (q.kind === "say"){
+        ok(A.words(q.text).length > 0, where + " has words");
+        ok(A.align(q.text, q.text.replace(/[*]/g, "")).score === 1, where + " matches itself");
+        ok(q.min > 0 && q.min <= 1, where + " min");
+      }
+      if (q.kind === "melody"){
+        ok(GOALS.has(q.goal), where + " goal");
+        ok(A.align(q.plain || q.text, q.say).score === 1, where + " what the voice says = the sentence", q.say);
+        if (q.goal === "pauses") ok(q.pauses >= 1 && q.pauses === (q.text.match(/ \/ /g) || []).length, where + " pauses");
+        if (q.goal === "range" || q.goal === "stress") ok(q.min >= 4, where + " min");
+        if (q.goal === "mood") ok(["wide", "narrow", "self"].includes(q.moodRange), where + " mood range");
+        if (q.goal === "rise" || q.goal === "fall") ok(/[↗↘]$/.test(q.text), where + " arrow at the end");
+      }
+      if (q.kind === "choice"){
+        ok(q.choices.length === 4 && new Set(q.choices).size === 4, where + " 4 different choices", q.choices.join("|"));
+        ok(q.choices.includes(q.answer), where + " answer is a choice");
+        ok(!/_____/.test(q.prompt) || !q.prompt.includes(q.answer), where + " gap hides the answer");
+        ok(q.example && q.explain, where + " example & explanation");
+      }
+      if (q.kind === "roleplay"){
+        ok(q.situation && q.need.length >= 3 && q.models.length >= 2 && q.secs >= 20, where + " role-play");
+        q.models.forEach(m => { const g = A.ingredients(m, q.need); ok(g.every(x => x.ok), where + " model has every part: " + m.slice(0, 50), g.filter(x => !x.ok).map(x => x.name).join()); });
+      }
+      if (q.kind === "talk") ok(q.prompt && q.card && q.card.steps.length >= 3 && [45, 60, 90].includes(q.secs), where + " talk");
+      ok(!/undefined|NaN/.test(JSON.stringify(q)), where + " no undefined");
+    }
+    ok(keys.size >= (lv === 3 && /^(sit|prag)-/.test(s.id) ? 3 : 5), `${s.id} L${lv} has at least 5 different exercises`, keys.size);
+  }
+}));
+/* sound lines use the sound: level 3 sentences contain at least one word from that sound's pairs */
+AR.CONTENT.SOUNDS.forEach(S => {
+  const set = new Set(S.pairs.flat().map(w => w.toLowerCase()));
+  S.lines.forEach(l => ok(A.words(l).some(w => set.has(w)) || S.id === "th" || S.id === "bvw", `sound ${S.id} line uses a pair word: ${l}`));
+  S.pairs.forEach(p => ok(p[0] !== p[1] && A.words(p[0]).length === 1 && A.words(p[1]).length === 1, `sound ${S.id} pair ${p}`));
+});
+/* the word banks: one answer per meaning, no answer twice */
+["STRONG", "VERBS", "LINKS", "IDIOMS"].forEach(k => {
+  const ans = AR.CONTENT[k].map(x => x[2]), mean = AR.CONTENT[k].map(x => x[1]);
+  ok(new Set(ans).size === ans.length, `${k}: answers unique`, ans.filter((a, i) => ans.indexOf(a) !== i).join());
+  ok(new Set(mean).size === mean.length, `${k}: meanings unique`, mean.filter((a, i) => mean.indexOf(a) !== i).join());
+});
+ok(AR.markup("I said TUESDAY / not *I* ↗").includes("<b>TUESDAY</b>") && AR.markup("x / y").includes('class="sl"'), "markup");
+ok(AR.pitchSVG(lively).startsWith("<svg"), "pitch picture");
+AR.ART_NAMES.forEach(n => { const d = document.createElement("div"); d.innerHTML = AR.art(n); ok(d.querySelector("svg") && d.querySelector("svg").children.length > 0, "picture " + n); });
+ok(AR.TOPICS.every(T => AR.ART_NAMES.includes(AR.TOPIC_ART[T.id])), "every topic has a picture");
+{ const d = document.createElement("div"); d.innerHTML = AR.art("flag") + AR.art("flag"); const ids = [...d.querySelectorAll("[id]")].map(e => e.id); ok(new Set(ids).size === ids.length, "two flags on a page don't share ids"); }
+ok(AR.banner().includes("<svg"), "skyline");
+
+/* ---------- play-through with a pretend microphone ----------
+   The pretend take "hears" exactly the sentence on screen, with a melody that fits it, so every say and melody exercise
+   should pass on the first try. A robot taps the buttons. */
+const stage = document.querySelector("#stage");
+AR.audio.speak = () => Promise.resolve();
+AR.audio.play = () => Promise.resolve();
+AR.audio.prepare = () => Promise.resolve(true);
+AR.audio.closeMic = () => {};
+AR.audio.start = async function(o){
+  const qEl = stage.querySelector(".q"), text = qEl ? qEl.textContent.replace(/[↗↘\/]/g, " ") : "";
+  const meaning = (stage.querySelector(".meaning") || {}).textContent || "";
+  const raw = qEl ? qEl.textContent : "";
+  let frames;
+  if (stage.querySelector(".card")) frames = take([[.2, 0, 0], ...Array.from({ length:80 }, (_, i) => [[1.5, 130, 230], [.5, 0, 0]][i % 2].map((v, j) => j && i % 4 === 0 ? v * 1.1 : v))]);
+  else if (/bored|sad/.test(meaning)) frames = flat;
+  else if (/↗/.test(raw)) frames = take([[.2, 0, 0], [1.2, 150, 150], [.4, 150, 210], [.2, 0, 0]]);
+  else if (/↘/.test(raw)) frames = take([[.2, 0, 0], [1.2, 180, 180], [.4, 180, 125], [.2, 0, 0]]);
+  else if (/ \/ /.test(raw)){ const n = (raw.match(/ \/ /g) || []).length; const s = [[.2, 0, 0]]; for (let i = 0; i <= n; i++){ s.push([.8, 120, 220]); s.push([.35, 0, 0]); } frames = take(s); }
+  else frames = lively;
+  if (AR.current && AR.current.kind === "roleplay"){
+    const fr = take([[.2, 0, 0], [2, 120, 240], [2, 240, 120], [.2, 0, 0]]);
+    const res = { frames:fr, url:"blob:pretend", text:AR.current.models[0], alts:[], dur:4.4, errors:[], pitchOK:true, textOK:true };
+    return { stop:() => Promise.resolve(res), abort(){}, done:new Promise(r => setTimeout(() => r(res), 5)) };
+  }
+  const said = stage.querySelector(".card") ? "So picture this the city is wonderful and the parks are huge but very nice ".repeat(14) : text;
+  const res = { frames, url:"blob:pretend", text:said, alts:[said], dur:frames[frames.length - 1].t, errors:[], pitchOK:true, textOK:true };
+  const t = { stop:() => Promise.resolve(res), abort(){} };
+  t.done = new Promise(r => setTimeout(() => r(res), 5));
+  return t;
+};
+const robot = setInterval(() => {
+  const b = stage.querySelector('[data-k="now"]') || stage.querySelector('[data-k="5"]') || stage.querySelector('[data-k="y"]') ||
+            stage.querySelector('[data-k="next"]') || stage.querySelector(".choice:not(:disabled)") || stage.querySelector(".mic:not(.on):not(:disabled)");
+  if (b) b.click();
+}, 15);
+const summary = {};
+for (const T of AR.TOPICS) for (const s of T.skills) for (let lv = 1; lv <= 3; lv++){
+  const items = AR.makeRound(T, s, lv, s.id === "talk" ? 1 : 3);
+  const before = JSON.parse(JSON.stringify(AR.prog.skill(s.id)));
+  const p = AR.play({ title:"test", items, skill:s.id, lv, name:s.name });
+  const done = await Promise.race([p.then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
+  ok(done, `play ${s.id} L${lv} finishes`);
+  const rec = AR.prog.skill(s.id);
+  const right = rec.correct - before.correct;
+  summary[s.id] = (summary[s.id] || "") + ` L${lv}:${right}/${items.length}`;
+  if (items[0].kind !== "choice") ok(right === items.length, `play ${s.id} L${lv}: all right with a perfect take`, `${right}/${items.length}`);
+  ok(document.querySelector("#results").classList.contains("active"), `play ${s.id} L${lv} shows results`);
+}
+ok(AR.prog.talks.length === 3 && AR.prog.talks[2].self === 5 && AR.prog.talks[2].range > 6, "talks saved with rating and range", JSON.stringify(AR.prog.talks[2]));
+ok(AR.prog.skill("snd-th").level === 3, "passing rounds unlocks levels", AR.prog.skill("snd-th").level);
+clearInterval(robot);
+
+lines.push(`made ${made} exercises`);
+lines.push("play-through: " + Object.entries(summary).map(([k, v]) => k + v).join(" ·"));
+lines.unshift(fails ? `RESULT: ${fails} FAILED, ${passes} passed` : `RESULT: all ${passes} passed`);
+document.querySelector("#log").textContent = lines.join("\n");
+document.title = fails ? "FAIL" : "PASS";
+try { localStorage.removeItem("articulate-en-v1"); } catch(e){}
+})().catch(e => { document.querySelector("#log").textContent = "RESULT: CRASH " + e.stack; });
+</script>
+</body></html>

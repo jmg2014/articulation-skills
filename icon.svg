@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Articulate: the Union Flag over a pitch line. Everything sits inside the central circle, so Android's round
+       (maskable) crop never cuts it. Source for icon-192.png and icon-512.png (rendered with Chrome, see README). -->
+  <defs>
+    <clipPath id="flagShape"><rect x="126" y="112" width="260" height="130" rx="14"/></clipPath>
+    <clipPath id="cross"><path d="M256,177 h130 v65 z v65 h-130 z h-130 v-65 z v-65 h130 z"/></clipPath>
+  </defs>
+  <rect width="512" height="512" fill="#5b3fd1"/>
+  <circle cx="256" cy="256" r="205" fill="#6f55dc"/>
+  <rect x="120" y="106" width="272" height="142" rx="18" fill="#ffffff"/>
+  <g clip-path="url(#flagShape)">
+    <rect x="126" y="112" width="260" height="130" fill="#012169"/>
+    <path d="M126,112 L386,242 M386,112 L126,242" stroke="#ffffff" stroke-width="26"/>
+    <path d="M126,112 L386,242 M386,112 L126,242" clip-path="url(#cross)" stroke="#C8102E" stroke-width="17"/>
+    <path d="M256,112 v130 M126,177 h260" stroke="#ffffff" stroke-width="43"/>
+    <path d="M256,112 v130 M126,177 h260" stroke="#C8102E" stroke-width="26"/>
+  </g>
+  <path d="M140 340 C 175 340, 185 290, 220 290 S 270 380, 305 380 S 345 310, 372 310" fill="none" stroke="#ffd24d" stroke-width="28" stroke-linecap="round"/>
+</svg>

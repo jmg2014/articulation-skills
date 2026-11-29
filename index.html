@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#5b3fd1">
+<title>Articulate</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="shared/style.css">
+</head>
+<body>
+
+<!-- main page -->
+<section id="hub" class="screen active">
+  <div class="top">
+    <h1><span id="flag"></span> Articulate</h1>
+    <button id="soundBtn" class="ghost" aria-label="Sound effects on or off">🔔</button>
+  </div>
+  <p class="muted" style="margin:0">Speak British English with more colour: clear sounds, a lively voice, vivid words.</p>
+  <div class="banner" id="banner"></div>
+
+  <div class="daily" id="daily"></div>
+  <div id="topics" class="modes"></div>
+
+  <details class="panel" id="progressPanel">
+    <summary><h2>📈 My progress</h2></summary>
+    <div id="progressBody"></div>
+  </details>
+
+  <details class="panel" id="settingsPanel">
+    <summary><h2>⚙️ Settings & microphone</h2></summary>
+    <div id="settingsBody"></div>
+  </details>
+
+  <div class="panel">
+    <h2>💾 Backup</h2>
+    <p class="muted">Progress is saved only on this device. Save a copy so you don't lose it, or to move it to another device.</p>
+    <div class="btnrow" style="justify-content:flex-start">
+      <button id="backupBtn" class="btn primary">⬇️ Save a copy</button>
+      <button id="restoreBtn" class="btn">⬆️ Restore a copy</button>
+      <input id="restoreFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p id="backupMsg" class="muted" style="min-height:1.2em"></p>
+  </div>
+  <button id="resetBtn" class="link">Delete ALL progress</button>
+</section>
+
+<!-- a topic: skill tabs and levels -->
+<section id="topic" class="screen"><div id="topicBody"></div></section>
+
+<!-- an exercise -->
+<section id="play" class="screen">
+  <div class="playtop">
+    <button class="ghost" id="quitBtn" aria-label="Leave">✕</button>
+    <span id="playTitle"></span>
+    <span id="progress"></span>
+  </div>
+  <div class="pbar"><div id="bar"></div></div>
+  <div id="tag"></div>
+  <div id="stage"></div>
+</section>
+
+<section id="results" class="screen"><div class="res" id="resBody"></div></section>
+
+<script src="shared/analyze.js"></script>
+<script src="shared/progress.js"></script>
+<script src="shared/art.js"></script>
+<script src="shared/audio.js"></script>
+<script src="shared/engine.js"></script>
+<script src="shared/skills.js"></script>
+<script src="shared/situations.js"></script>
+<script src="shared/pragmatics.js"></script>
+<script>
+(function(){
+"use strict";
+const { $, prog:P, audio:AU, an:A, esc } = AR;
+const topic = id => AR.TOPICS.find(t => t.id === id);
+
+/* ---------- topic tiles ---------- */
+function renderTopics(){
+  $("#topics").innerHTML = AR.TOPICS.map(T => `<a class="mode" href="#topic=${T.id}">${AR.art(AR.TOPIC_ART[T.id] || "flag", "art")}<b>${T.emoji} ${esc(T.title)}</b>
+    <small>${esc(T.desc)}</small><small><b style="font-size:1rem;color:var(--ink)">⭐ ${P.topicStars(T)} of ${T.skills.length}</b></small></a>`).join("");
+}
+
+/* ---------- the daily session: about 15 minutes ----------
+   👄 warm-up: a tongue twister + 3 sounds · 🎵 melody: shadowing + 3 more · 🎨 words: 4 · 🗣 a talk.
+   Skills you got wrong last time come back most; new skills are mixed in; mastered ones return after a week. */
+function entry(s){
+  const r = P.peek(s.id);
+  if (!r || !r.seen) return { s, w:1.5, lv:r ? r.level : 1 };
+  if (r.star){ const days = r.lastDate ? (Date.now() - new Date(r.lastDate)) / 864e5 : 99; return { s, w:days >= 7 ? 3 : .5, lv:3 }; }
+  return { s, w:r.last === 0 ? 6 : 3, lv:r.level };
+}
+function buildMix(){
+  const out = [], keys = new Set(), per = {};
+  const add = (T, label, skills, n, perMax) => {
+    const pool = skills.map(entry);
+    for (let g = 0; g < 200 && n > 0; g++){
+      const p = AR.weightedPick(pool, pool.map(x => x.w));
+      if ((per[p.s.id] || 0) >= (perMax || 2)) continue;
+      const q = p.s.make(p.lv);
+      if (keys.has(q.key)) continue;
+      keys.add(q.key); per[p.s.id] = (per[p.s.id] || 0) + 1; n--;
+      out.push(Object.assign(q, { _skill:p.s.id, _lv:p.lv, _name:p.s.name, tag:`${T.emoji} ${label} · ${p.s.name} · L${p.lv}` }));
+    }
+  };
+  const S = topic("sounds"), M = topic("melody"), W = topic("words"), I = topic("situations"), G = topic("pragmatics"), K = topic("talk");
+  add(S, "Warm-up", S.skills.filter(s => s.id === "twisters"), 1);
+  add(S, "Warm-up", S.skills.filter(s => s.id !== "twisters"), 3, 1);
+  add(M, "Melody", M.skills.filter(s => s.id === "shadow"), 1);
+  add(M, "Melody", M.skills.filter(s => s.id !== "shadow"), 3, 1);
+  add(W, "Words", W.skills, 2, 1);
+  add(I, "Situations", I.skills, 1);
+  add(G, "Pragmatics", G.skills, 1);
+  add(K, "Talk", K.skills, 1);
+  return out;
+}
+function renderDaily(){
+  const d = P.daily, done = d.last === P.today(), y = P.dayKey(new Date(Date.now() - 864e5));
+  const streak = done || d.last === y ? d.streak : 0;
+  const line = done ? `✓ Done today! 🔥 ${streak} ${streak === 1 ? "day" : "days"} in a row. Another one?`
+             : streak ? `Keep your 🔥 ${streak}-day streak going! About 15 minutes.`
+             : "About 15 minutes: a warm-up, the music of your voice, vivid words, real situations, and one minute of speaking.";
+  $("#daily").innerHTML = `<div><h2>🌞 Daily practice</h2><p>${line}</p></div><button class="btn" id="mixBtn">${done ? "Again" : "Start"} ▶</button>`;
+  $("#mixBtn").onclick = () => AR.play({ title:"🌞 Daily practice", items:buildMix(), mix:true });
+}
+
+/* ---------- progress ---------- */
+function lineChart(vals, band, unit){
+  const W = 600, H = 130, pad = 22, pts = vals.map((v, i) => [i, v]).filter(p => p[1] !== null && p[1] !== undefined);
+  if (pts.length < 2) return `<p class="muted">After two talks you'll see a line here.</p>`;
+  const lo = Math.min(band[0], ...pts.map(p => p[1])) * .9, hi = Math.max(band[1], ...pts.map(p => p[1])) * 1.05;
+  const x = i => pad + i / (vals.length - 1) * (W - 2 * pad), y = v => H - pad - (v - lo) / (hi - lo) * (H - 2 * pad);
+  return `<svg viewBox="0 0 ${W} ${H}"><rect class="band" x="${pad}" y="${y(band[1])}" width="${W - 2 * pad}" height="${y(band[0]) - y(band[1])}" rx="6"/>
+    <text x="${pad + 4}" y="${y(band[1]) + 14}">goal ${band[0]}–${band[1]} ${unit}</text>
+    <path class="ln" d="${pts.map((p, k) => (k ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join("")}"/>
+    ${pts.map(p => `<circle class="dot" cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="4"/>`).join("")}
+    <text x="${W - pad}" y="${H - 4}" text-anchor="end">latest: ${pts[pts.length - 1][1]}</text></svg>`;
+}
+function renderProgress(){
+  const days = P.days, keys = Object.keys(days).sort();
+  const wk = [...Array(7)].map((_, i) => P.dayKey(new Date(Date.now() - (6 - i) * 864e5)));
+  const mins = wk.reduce((s, k) => s + (days[k] ? days[k].ms : 0), 0) / 60000;
+  const talks = P.talks, last = talks.slice(-15);
+  const all = AR.TOPICS.flatMap(T => T.skills.map(s => ({ s, T, r:P.peek(s.id) })));
+  const weak = all.filter(x => x.r && x.r.seen && !x.r.star).sort((a, b) => (a.r.correct / a.r.seen) - (b.r.correct / b.r.seen)).slice(0, 4);
+  $("#progressBody").innerHTML = `<div class="records">
+      <div class="rec"><small>🔥 Streak</small><b>${P.daily.last === P.today() || P.daily.last === P.dayKey(new Date(Date.now() - 864e5)) ? P.daily.streak : 0}</b><small>best ${P.daily.best || 0}</small></div>
+      <div class="rec"><small>📅 Days practised</small><b>${keys.length}</b></div>
+      <div class="rec"><small>⏱ This week</small><b>${Math.round(mins)}</b><small>minutes</small></div>
+      <div class="rec"><small>🗣 Talks</small><b>${talks.length}</b></div></div>
+    <h3>🎵 Pitch range in your talks</h3><div class="trend">${lineChart(last.map(t => t.range), [6, 9], "semitones")}</div>
+    <h3>🏃 Pace</h3><div class="trend">${lineChart(last.map(t => t.wpm || null), [110, 170], "words/min")}</div>
+    <h3>🎨 Bland words + fillers per minute</h3><div class="trend">${lineChart(last.map(t => t.secs ? +(((t.bland || 0) + (t.fillers || 0)) / (t.secs / 60)).toFixed(1) : null), [0, 3], "per min")}</div>
+    ${weak.length ? `<h3>Needs practice</h3><div class="weak">${weak.map(x => `<a href="#topic=${x.T.id}&skill=${x.s.id}"><span>${x.T.emoji} ${esc(x.s.name)}</span><small>${Math.round(x.r.correct / x.r.seen * 100)}% · level ${x.r.level}</small></a>`).join("")}</div>` : ""}
+    ${talks.length ? `<h3>Last talks</h3><div class="weak">${talks.slice(-5).reverse().map(t => `<a><span>${esc(t.prompt)}</span><small>${t.date} · ${t.secs}s · ${t.range ?? "–"} st · ${t.self ? "★".repeat(t.self) : ""}</small></a>`).join("")}</div>` : ""}`;
+}
+
+/* ---------- settings ---------- */
+function renderSettings(){
+  const st = P.settings, voices = AU.voices(), want = AU.lang().toLowerCase();
+  const sorted = voices.slice().sort((a, b) => (b.lang.replace("_", "-").toLowerCase() === want) - (a.lang.replace("_", "-").toLowerCase() === want));
+  const cur = AU.voice();
+  const tog = (k, opts) => `<div class="toggle" data-set="${k}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(st[k]) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  $("#settingsBody").innerHTML = `
+    <div class="setrow"><label>Accent<small>The model voice and the speech recognizer</small></label>${tog("accent", [["uk", "🇬🇧 UK"], ["us", "🇺🇸 US"]])}</div>
+    <div class="setrow"><label>Model voice<small>${voices.length ? `${voices.length} English voices on this device` : "No English voice found: install one in the device's text-to-speech settings"}</small></label>
+      <select id="voiceSel"><option value="">Best for the accent${cur ? ` (${esc(cur.name)})` : ""}</option>${sorted.map(v => `<option value="${esc(v.name)}" ${v.name === st.voice ? "selected" : ""}>${esc(v.name)} · ${v.lang}</option>`).join("")}</select></div>
+    <div class="setrow"><label>Model speed</label>${tog("speed", [[.8, "0.8×"], [.9, "0.9×"], [1, "1×"], [1.1, "1.1×"]])}</div>
+    <div class="setrow"><label>Speech recognition and recording together<small>If the transcript never appears while recording, try “separate”</small></label>${tog("shareTrack", [[true, "Shared mic"], [false, "Separate"]])}</div>
+    <div class="setrow" style="flex-direction:column;align-items:stretch"><label>🎙 Microphone check<small>Say “Hello, how are you today?” and check all three work</small></label>
+      <div class="micbox" id="checkMic"></div><div id="checkOut"></div></div>
+    <p class="muted">Speech recognition is done by Chrome (Google's service) and needs internet. Recording, pitch and everything else stay on this device.</p>`;
+  $("#settingsBody").querySelectorAll("[data-set] button").forEach(b => b.onclick = () => {
+    const k = b.parentNode.dataset.set, v = b.dataset.v;
+    P.setSetting(k, k === "speed" ? +v : k === "shareTrack" ? v === "true" : v);
+    if (k === "accent") P.setSetting("voice", "");
+    renderSettings();
+    if (k !== "shareTrack") AU.speak("Hello! This is how I sound.");
+  });
+  $("#voiceSel").onchange = e => { P.setSetting("voice", e.target.value); AU.speak("Hello! This is how I sound."); };
+  micCheck();
+}
+function micCheck(){
+  AR.micBlock($("#checkMic"), { autoStop:true, maxSec:8, label:"Tap to test" }).then(res => {
+    const mel = A.melody(res.frames), mark = ok => ok ? "✅" : "❌";
+    $("#checkOut").innerHTML = `<div class="weak">
+      <a><span>${mark(!!res.url)} Recording</span><small>${res.url ? `<button class="btn small" id="chkPlay">▶ Play</button>` : res.errors.join(" ")}</small></a>
+      <a><span>${mark(mel.ok)} Pitch</span><small>${mel.ok ? `your voice ≈ ${Math.round(mel.median)} Hz, range ${mel.range.toFixed(1)} semitones` : "no clear voice"}</small></a>
+      <a><span>${mark(res.textOK)} Transcript</span><small>${res.textOK ? "“" + esc(res.text) + "”" : esc(res.errors.filter(e => e.startsWith("rec")).join(" ") || "nothing recognized")}</small></a></div>
+      ${AR.pitchSVG(res.frames)}`;
+    const pb = $("#chkPlay"); if (pb) pb.onclick = () => AU.play(res.url);
+    AU.closeMic();
+    micCheck();
+  });
+}
+
+/* ---------- backup ---------- */
+$("#backupBtn").onclick = () => {
+  const blob = new Blob([JSON.stringify(P.backup(), null, 1)], { type:"application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `articulate-backup-${P.today()}.json`; a.click();
+  $("#backupMsg").textContent = "✓ Saved to your downloads.";
+};
+$("#restoreBtn").onclick = () => $("#restoreFile").click();
+$("#restoreFile").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => { P.restore(JSON.parse(t)); $("#backupMsg").textContent = "✓ Restored."; refresh(); })
+    .catch(() => { $("#backupMsg").textContent = "✗ That file isn't an Articulate backup."; });
+};
+$("#resetBtn").onclick = () => { if (confirm("Delete ALL progress? This can't be undone.")) { P.resetAll(); refresh(); } };
+const soundIcon = () => { $("#soundBtn").textContent = P.sound ? "🔔" : "🔕"; };
+$("#soundBtn").onclick = () => { P.sound = !P.sound; soundIcon(); };
+$("#quitBtn").onclick = () => history.back();
+
+$("#flag").innerHTML = AR.art("flag", "flag");
+$("#banner").innerHTML = AR.banner();
+function refresh(){ renderTopics(); renderDaily(); renderProgress(); renderSettings(); soundIcon(); }
+
+/* ---------- pages: #  ·  #topic=sounds&skill=snd-th  ·  #play ---------- */
+let playing = false;
+function route(){
+  const h = location.hash.slice(1), args = Object.fromEntries(new URLSearchParams(h));
+  if (h === "play"){ if (!playing) location.replace("#"); return; }
+  if (playing){ playing = false; AR.quit(); }
+  if ("topic" in args) AR.topicPage(args.topic, args.skill);
+  else { refresh(); AR.show("hub"); }
+}
+const play0 = AR.play;
+AR.play = opts => { playing = true; return play0(opts); };
+window.addEventListener("hashchange", route);
+document.addEventListener("voices", () => { if ($("#hub").classList.contains("active")) renderSettings(); });
+route();
+
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+</script>
+</body>
+</html>
